@@ -185,7 +185,7 @@
         iCloud sync, Live Activities, and CarPlay controls.
       </p>
       <div class="meta">
-        <span class="pill">Manual Version: 1.0</span>
+        <span class="pill">Manual Version: 1.1</span>
         <span class="pill">App Focus: iPhone + iPad</span>
         <span class="pill">Sync: SwiftData + CloudKit</span>
       </div>
@@ -195,6 +195,7 @@
         <a href="#dashboard">Main Dashboard</a>
         <a href="#trips">Trips and Sessions</a>
         <a href="#settings">Settings</a>
+        <a href="#hud">HUD View</a>
         <a href="#sync">Sync and Data</a>
         <a href="#live">Live Activity + CarPlay</a>
         <a href="#import-export">Import / Export</a>
@@ -227,7 +228,7 @@
         <div class="kpi">
           <div class="label">Heading</div>
           <div class="val">Degrees + Cardinal</div>
-          <p>Direction of travel (for example, <code>135° SE</code>).</p>
+          <p>Direction of travel (for example, <code>135° SSE</code>) using orientation-aware correction and a stabilized 16-point compass map.</p>
         </div>
         <div class="kpi">
           <div class="label">Acceleration</div>
@@ -289,6 +290,39 @@
       </ul>
     </section>
 
+    <section class="section" id="hud">
+      <h2>HUD View (Landscape)</h2>
+      <p>
+        Speed Demon includes a dedicated HUD screen for in-vehicle viewing. Open it from the gauge icon on the left side of the main title bar.
+      </p>
+      <ul>
+        <li>HUD locks to landscape while visible and restores normal app orientation when closed.</li>
+        <li>Upper area is a 4-quadrant telemetry grid.</li>
+      </ul>
+      <div class="grid">
+        <div class="kpi">
+          <div class="label">Upper Left</div>
+          <div class="val">Speed</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Upper Right</div>
+          <div class="val">Heading</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Lower Left</div>
+          <div class="val">Trip Distance</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Lower Right</div>
+          <div class="val">Trip Timer</div>
+        </div>
+      </div>
+      <ul>
+        <li>Lower strip shows acceleration bar/value on line 1, with altitude (left) and location (right) on line 2.</li>
+        <li>If no trip is active, trip distance and timer fields are blank.</li>
+      </ul>
+    </section>
+
     <section class="section" id="sync">
       <h2>Sync and Data</h2>
       <p>
@@ -317,6 +351,7 @@
       <h3>Live Activity</h3>
       <ul>
         <li>Title shows monitored trip name: <code>Speed Demon - TripName</code>.</li>
+        <li>Speed updates use centralized display-speed filtering for more consistent stopped-state zeroing.</li>
         <li>Metrics are shown in two columns:</li>
       </ul>
       <div class="grid">
@@ -332,8 +367,8 @@
 
       <h3>CarPlay notes</h3>
       <ul>
-        <li>CarPlay requires Apple-approved entitlement for production use.</li>
-        <li>Without entitlement approval, CarPlay app availability may be limited or hidden.</li>
+        <li>CarPlay list-template integration is implemented in-app.</li>
+        <li>Vehicle availability still depends on Apple entitlement approval and provisioning.</li>
       </ul>
     </section>
 

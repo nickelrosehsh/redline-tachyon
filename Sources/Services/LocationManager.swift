@@ -5,8 +5,8 @@
 //  Created by Craig Little on 11/05/2026
 //  © 2026 Craig Little. All rights reserved.
 //
-//  Version: 1.0.59
-//  Last Modified: 13/05/2026
+//  Version: 1.1.94
+//  Last Modified: 15/05/2026
 //  Maintainer: Craig Little
 //
 //  Description:
@@ -17,6 +17,12 @@
 //  ----------------------------------------------------------------------------------
 //  Craig Little 13/05/2026 Expose GPS diagnostics fields for debug display (auth + accuracy metrics).
 //  Craig Little 13/05/2026 Add one-shot location refresh helper for periodic debug diagnostics updates.
+//  Craig Little 15/05/2026 Add orientation-adjusted heading output so landscape mounting reports direction-of-travel correctly.
+//  Craig Little 15/05/2026 Use CLLocationManager headingOrientation updates from device orientation to avoid cross-device offset drift.
+//  Craig Little 15/05/2026 Add centralized speed display value for Live Activity and external surfaces to keep zeroing behavior consistent.
+//  Craig Little 15/05/2026 Add explicit MARK sectioning and helper comments to clarify data flow and orientation handling.
+//  Craig Little 15/05/2026 Replace repeated conversion literals with shared constants for readability.
+//  Craig Little 15/05/2026 Add 16-point heading cardinal output with hysteresis to reduce flicker near direction boundaries.
 //==============================================================
 //
 // SPDX-FileCopyrightText: 2026 Craig Little
@@ -26,14 +32,21 @@ import Combine
 import CoreLocation
 import CoreMotion
 import Foundation
+import UIKit
 
 final class LocationManager: NSObject, ObservableObject {
+  // MARK: - Shared Instance
+
   static let shared = LocationManager()
+
+  // MARK: - Published State
+
   @Published var speedKmh: Double = 0
   @Published var stepDistance: Double = 0
   @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
   @Published var lastError: String?
   @Published var headingDegrees: Double = 0
+  @Published var headingCardinalDirection: String = "N"
   @Published var altitudeMeters: Double = 0
   @Published var currentRoad: String = ""
   @Published var currentTown: String = ""
@@ -42,6 +55,21 @@ final class LocationManager: NSObject, ObservableObject {
   @Published var horizontalAccuracy: Double = 0
   @Published var verticalAccuracy: Double = 0
   @Published var speedAccuracy: Double = 0
+
+  // MARK: - Derived Outputs
+
+  /// Heading normalized to the current UI orientation semantics.
+  var adjustedHeadingDegrees: Double {
+    normalizeHeading(headingDegrees)
+  }
+
+  /// Speed value used by external displays where stable stopped-state zeroing is preferred.
+  var displaySpeedKmh: Double {
+    guard isLikelyMoving else {
+      return 0
+    }
+    return max(0, speedKmh)
+  }
 
   var currentPlaceSummary: String {
     if !currentRoad.isEmpty, !currentTown.isEmpty {
@@ -59,12 +87,16 @@ final class LocationManager: NSObject, ObservableObject {
     return ""
   }
 
+  // MARK: - Private Dependencies
+
   private let manager = CLLocationManager()
   private let motionManager = CMMotionManager()
   private let geocoder = CLGeocoder()
 
   private var lastLocation: CLLocation?
   private var speedCheckTimer: Timer?
+  private var orientationObserver: NSObjectProtocol?
+  private var lastHeadingCardinalIndex: Int?
   private var lastSignificantMotionTime: Date = .distantPast
   private var isGeocoding = false
   private var lastGeocodeLocation: CLLocation?
@@ -77,6 +109,8 @@ final class LocationManager: NSObject, ObservableObject {
   private let motionAccelerationThreshold: Double = 0.05
   private let motionStationaryTimeout: TimeInterval = 4.0
 
+  // MARK: - Lifecycle
+
   override init() {
     super.init()
 
@@ -88,9 +122,20 @@ final class LocationManager: NSObject, ObservableObject {
 
     manager.requestWhenInUseAuthorization()
     manager.requestAlwaysAuthorization()
+    UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    updateHeadingOrientationForCurrentDevice()
+    orientationObserver = NotificationCenter.default.addObserver(
+      forName: UIDevice.orientationDidChangeNotification,
+      object: nil,
+      queue: .main)
+    { [weak self] _ in
+      self?.updateHeadingOrientationForCurrentDevice()
+    }
 
     startMotionUpdates()
   }
+
+  // MARK: - Control
 
   func start() {
     manager.startUpdatingLocation()
@@ -123,6 +168,8 @@ final class LocationManager: NSObject, ObservableObject {
   }
 }
 
+// MARK: - CLLocationManagerDelegate
+
 extension LocationManager: CLLocationManagerDelegate {
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     authorizationStatus = manager.authorizationStatus
@@ -145,6 +192,7 @@ extension LocationManager: CLLocationManagerDelegate {
 
     DispatchQueue.main.async {
       self.headingDegrees = heading
+      self.refreshHeadingCardinalDirection()
     }
   }
 
@@ -154,7 +202,7 @@ extension LocationManager: CLLocationManagerDelegate {
     }
 
     let rawSpeed = max(newLocation.speed, 0)
-    let computedSpeedKmh = rawSpeed * 3.6
+    let computedSpeedKmh = rawSpeed * UnitConversion.kilometersPerHourPerMetersPerSecond
     lastSpeedUpdateTime = Date()
 
     DispatchQueue.main.async {
@@ -191,7 +239,10 @@ extension LocationManager: CLLocationManagerDelegate {
   }
 }
 
+// MARK: - Internal Helpers
+
 private extension LocationManager {
+  /// Starts Core Motion sampling used for likely-moving inference and speed jitter suppression.
   func startMotionUpdates() {
     guard motionManager.isDeviceMotionAvailable else {
       return
@@ -222,6 +273,7 @@ private extension LocationManager {
     }
   }
 
+  /// Performs coarse reverse geocoding throttled by distance and time.
   func maybeReverseGeocode(location: CLLocation) {
     let now = Date()
 
@@ -271,6 +323,7 @@ private extension LocationManager {
     }
   }
 
+  /// Applies stale-data and no-motion heuristics to clamp noisy low-speed readings to zero.
   func evaluateStationaryState() {
     let now = Date()
     let timeSinceSpeedUpdate = now.timeIntervalSince(lastSpeedUpdateTime)
@@ -296,5 +349,37 @@ private extension LocationManager {
         self.isLikelyMoving = false
       }
     }
+  }
+
+  /// Normalizes heading into `[0, 360)` degrees.
+  func normalizeHeading(_ heading: Double) -> Double {
+    HeadingFormatter.normalizedDegrees(heading)
+  }
+
+  /// Updates `CLLocationManager.headingOrientation` to match current device orientation.
+  func updateHeadingOrientationForCurrentDevice() {
+    switch UIDevice.current.orientation {
+    case .portrait:
+      manager.headingOrientation = .portrait
+    case .portraitUpsideDown:
+      manager.headingOrientation = .portraitUpsideDown
+    case .landscapeLeft:
+      manager.headingOrientation = .landscapeLeft
+    case .landscapeRight:
+      manager.headingOrientation = .landscapeRight
+    default:
+      manager.headingOrientation = .portrait
+    }
+
+    refreshHeadingCardinalDirection()
+  }
+
+  /// Updates stabilized cardinal direction text using 16-point map plus hysteresis.
+  func refreshHeadingCardinalDirection() {
+    let result = HeadingFormatter.stabilizedCardinalDirection(
+      from: adjustedHeadingDegrees,
+      previousIndex: lastHeadingCardinalIndex)
+    headingCardinalDirection = result.label
+    lastHeadingCardinalIndex = result.index
   }
 }

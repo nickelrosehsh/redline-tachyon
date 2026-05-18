@@ -214,6 +214,22 @@ Before proposing or applying changes, check the relevant items:
 
 ---
 
+## Changelog Rules
+
+- `CHANGELOG.md` is the release history source of truth and must be kept current.
+- Current baseline release content is recorded under:
+  - `## 1.0 - 14/5/2026`
+- Ongoing work must be recorded only under:
+  - `## 1.1 [Unreleased]`
+- All new changes from now on must be added to `1.1 [Unreleased]` until a new release section is explicitly created.
+- Do not clear historical release sections when preparing new releases.
+- Use category buckets in each version section:
+  - `### Added`
+  - `### Changed`
+  - `### Fixed`
+
+---
+
 ## Codex Execution Policy
 
 This repository uses a controlled integration model for Codex or similar agents. The goal is to reduce iteration loops while preserving strict human review control.

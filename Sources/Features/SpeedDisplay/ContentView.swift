@@ -5,8 +5,8 @@
 //  Created by Craig Little on 11/05/2026
 //  © 2026 Craig Little. All rights reserved.
 //
-//  Version: 1.0.78
-//  Last Modified: 14/05/2026
+//  Version: 1.1.94
+//  Last Modified: 15/05/2026
 //  Maintainer: Craig Little
 //
 //  Description:
@@ -24,6 +24,15 @@
 //  Craig Little 13/05/2026 Broaden split-file helper access levels to internal scope to restore build after ContentView extraction.
 //  Craig Little 14/05/2026 Forward trip duration and average speed to Live Activity restore/start flows.
 //  Craig Little 14/05/2026 Fix remaining LiveActivity start call site to use snapshot API after manager signature refactor.
+//  Craig Little 15/05/2026 Remove temporary stationary telemetry line from main display after auto-pause validation completed.
+//  Craig Little 15/05/2026 Replace inline SwiftUI timer publisher with a dedicated repeating timer to make auto-pause checks reliable
+//  across view redraw/lifecycle churn.
+//  Craig Little 15/05/2026 Add HUD launcher icon to the left of the title and present a dedicated landscape-only HUD view.
+//  Craig Little 15/05/2026 Reorder helper members to satisfy SwiftLint type-contents ordering without behavior changes.
+//  Craig Little 15/05/2026 Use orientation-adjusted heading so landscape mounting aligns displayed heading with direction of travel.
+//  Craig Little 15/05/2026 Use centralized display speed for Live Activity restore/start updates to keep stopped-state zeroing consistent.
+//  Craig Little 15/05/2026 Replace repeated conversion and telemetry literals with shared constants for readability.
+//  Craig Little 15/05/2026 Render heading cardinal text via stabilized 16-point hysteresis output from LocationManager.
 //==============================================================
 //
 // SPDX-FileCopyrightText: 2026 Craig Little
@@ -49,6 +58,7 @@ struct ContentView: View {
   @AppStorage("debugGpsRefreshIntervalSeconds") private var debugGpsRefreshIntervalSeconds: Double = 5
 
   @State private var showingSettings = false
+  @State private var showingHUD = false
   @State var showDeleteAlert = false
   @State var tripToDeleteID: UUID?
 
@@ -61,7 +71,9 @@ struct ContentView: View {
   @State var lastSpeedSampleTime: Date?
   @State var accelerationMps2: Double = 0
   @State var stationarySince: Date?
+  @State var movingSince: Date?
   @State var autoPausedTripIDs: Set<UUID> = []
+  @State private var autoPauseTimer: Timer?
   @Namespace var glassNamespace
 
   /// Orientation hint
@@ -120,6 +132,18 @@ struct ContentView: View {
       .toolbarBackground(.clear, for: .navigationBar)
       .toolbarBackground(.hidden, for: .navigationBar)
       .toolbar {
+        ToolbarItem(placement: .navigationBarLeading) {
+          Button {
+            showingHUD = true
+          } label: {
+            Image(systemName: "gauge.with.dots.needle.33percent")
+              .font(.headline)
+              .foregroundStyle(GlassTheme.primaryText)
+          }
+          .buttonStyle(.glassCircleSmall)
+          .nativeGlassMotion(id: "toolbar-hud", in: glassNamespace)
+        }
+
         ToolbarItem(placement: .principal) {
           Text("Speed Demon")
             .font(.largeTitle.bold())
@@ -179,6 +203,13 @@ struct ContentView: View {
         cloudRefreshIntervalSeconds: $cloudRefreshIntervalSeconds,
         debugGpsRefreshIntervalSeconds: $debugGpsRefreshIntervalSeconds)
     }
+    .fullScreenCover(isPresented: $showingHUD) {
+      NavigationStack {
+        HUDView(
+          useImperialUnits: useImperialUnits,
+          accelerationMps2: accelerationMps2)
+      }
+    }
     .onReceive(locationManager.$stepDistance) { delta in
       updateTrips(with: delta)
     }
@@ -198,12 +229,14 @@ struct ContentView: View {
         saveIntervalSeconds: syncSaveIntervalSeconds,
         cloudRefreshIntervalSeconds: cloudRefreshIntervalSeconds)
       restoreLiveActivityIfNeeded()
+      startAutoPauseTimer()
     }
     .onChange(of: backgroundTrackingEnabled) {
       locationManager.setBackgroundTracking(enabled: backgroundTrackingEnabled)
     }
     .onChange(of: locationManager.speedKmh) { _, newSpeed in
       updateAcceleration(with: newSpeed)
+      syncLiveActivityWithCurrentTrip()
     }
     .onChange(of: syncSaveIntervalSeconds) { _, newValue in
       tripStore.applySyncTimingSettings(
@@ -220,16 +253,18 @@ struct ContentView: View {
         tripStore.setPersistenceActive(true)
         tripStore.refreshFromPersistence()
         updateIdleLockState()
+        startAutoPauseTimer()
       } else {
         tripStore.setPersistenceActive(false)
         UIApplication.shared.isIdleTimerDisabled = false
+        stopAutoPauseTimer()
       }
     }
     .onReceive(tripStore.$trips) { _ in
       updateIdleLockState()
     }
-    .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { now in
-      evaluateAutoPauseResume(at: now)
+    .onDisappear {
+      stopAutoPauseTimer()
     }
   }
 
@@ -261,7 +296,7 @@ struct ContentView: View {
           VStack(alignment: .leading, spacing: 2) {
             // Altitude
             let altValue = useImperialUnits
-              ? locationManager.altitudeMeters * 3.28084
+              ? locationManager.altitudeMeters * UnitConversion.feetPerMeter
               : locationManager.altitudeMeters
             let altUnit = useImperialUnits ? "ft" : "m"
 
@@ -320,7 +355,7 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .center)
 
       let displaySpeed = useImperialUnits
-        ? locationManager.speedKmh * 0.621371
+        ? locationManager.speedKmh * UnitConversion.milesPerKilometer
         : locationManager.speedKmh
       let speedUnitLabel = useImperialUnits ? "mph" : "km/h"
 
@@ -347,12 +382,10 @@ struct ContentView: View {
         .foregroundStyle(GlassTheme.secondaryText)
         .frame(maxWidth: .infinity, alignment: .center)
 
-      let rawHeading = locationManager.headingDegrees
-      let normalized = (rawHeading.truncatingRemainder(dividingBy: 360) + 360)
-        .truncatingRemainder(dividingBy: 360)
+      let normalized = locationManager.adjustedHeadingDegrees
       let wholeDegrees = Int(normalized.rounded())
 
-      let cardinal = cardinalDirection(from: normalized)
+      let cardinal = locationManager.headingCardinalDirection
 
       HStack(alignment: .firstTextBaseline, spacing: GlassTheme.Spacing.xSmall) {
         Text("\(wholeDegrees)°")
@@ -398,8 +431,7 @@ struct ContentView: View {
       // Use a coarse quantisation of the heading (e.g. quadrants) so the
       // animation only triggers occasionally as the user turns.
       let normalized = (
-        (locationManager.headingDegrees.truncatingRemainder(dividingBy: 360) + 360)
-          .truncatingRemainder(dividingBy: 360))
+        locationManager.adjustedHeadingDegrees)
       let triggerPhase = Int(normalized / 90.0) // 0–3
 
       Rectangle()
@@ -446,13 +478,13 @@ struct ContentView: View {
       GeometryReader { geo in
         let width = geo.size.width
         let mid = width / 2
-        let maxMagnitude = 4.0 // visual range in m/s²
+        let maxMagnitude = TelemetryUIConstants.accelerationVisualMaxMps2 // visual range in m/s²
         let fraction = max(-1.0, min(1.0, accelerationMps2 / maxMagnitude))
         let barWidth = abs(fraction) * mid
 
         ZStack {
           // Background track
-          RoundedRectangle(cornerRadius: 4, style: .continuous)
+          RoundedRectangle(cornerRadius: TelemetryUIConstants.accelerationBarCornerRadius, style: .continuous)
             .fill(GlassTheme.backgroundStart.opacity(0.25))
 
           // Center line (zero acceleration)
@@ -461,16 +493,16 @@ struct ContentView: View {
             .frame(width: 1)
 
           // Filled bar for accel / brake
-          RoundedRectangle(cornerRadius: 4, style: .continuous)
+          RoundedRectangle(cornerRadius: TelemetryUIConstants.accelerationBarCornerRadius, style: .continuous)
             .fill(fraction >= 0
               ? Color.green.opacity(0.7)
               : Color.red.opacity(0.7))
-            .frame(width: max(2, barWidth), height: geo.size.height)
+            .frame(width: max(TelemetryUIConstants.accelerationBarMinFillWidth, barWidth), height: geo.size.height)
             .offset(x: fraction * mid)
             .animation(.easeOut(duration: 0.25), value: accelerationMps2)
         }
       }
-      .frame(height: 10)
+      .frame(height: TelemetryUIConstants.accelerationBarHeight)
     }
   }
 
@@ -504,6 +536,18 @@ struct ContentView: View {
     }
   }
 
+  private func startAutoPauseTimer() {
+    stopAutoPauseTimer()
+    autoPauseTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+      evaluateAutoPauseResume(at: Date())
+    }
+  }
+
+  private func stopAutoPauseTimer() {
+    autoPauseTimer?.invalidate()
+    autoPauseTimer = nil
+  }
+
   // MARK: - Toast
 
   private func showToast(_ message: String, duration: TimeInterval = 2.0) {
@@ -534,7 +578,7 @@ struct ContentView: View {
       LiveActivityManager.shared.update(
         snapshot: LiveActivitySnapshot(
           tripName: activeTrip.name,
-          speedKmh: locationManager.speedKmh,
+          speedKmh: locationManager.displaySpeedKmh,
           distanceMeters: activeTrip.distanceMeters,
           altitudeMeters: locationManager.altitudeMeters,
           durationSeconds: metrics.durationSeconds,
@@ -548,7 +592,7 @@ struct ContentView: View {
       LiveActivityManager.shared.startActivity(
         snapshot: LiveActivitySnapshot(
           tripName: activeTrip.name,
-          speedKmh: locationManager.speedKmh,
+          speedKmh: locationManager.displaySpeedKmh,
           distanceMeters: activeTrip.distanceMeters,
           altitudeMeters: locationManager.altitudeMeters,
           durationSeconds: metrics.durationSeconds,

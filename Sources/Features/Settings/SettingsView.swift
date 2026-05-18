@@ -5,8 +5,8 @@
 //  Created by Craig Little on 11/05/2026
 //  © 2026 Craig Little. All rights reserved.
 //
-//  Version: 1.0.76
-//  Last Modified: 14/05/2026
+//  Version: 1.1.84
+//  Last Modified: 15/05/2026
 //  Maintainer: Craig Little
 //
 //  Description:
@@ -27,6 +27,7 @@
 //  Craig Little 13/05/2026 Broaden shared SettingsView helper-member scope for split-file access after build errors.
 //  Craig Little 14/05/2026 Add version/build display and Report an issue button to Settings, and extract About section for lint body-size
 //  compliance.
+//  Craig Little 15/05/2026 Hide Debug Display section entirely in non-DEBUG builds.
 //==============================================================
 //
 // SPDX-FileCopyrightText: 2026 Craig Little
@@ -95,6 +96,7 @@ struct SettingsView: View {
                 .toggleStyle(SwitchToggleStyle(tint: GlassTheme.ambientBottom))
               }
 
+              #if DEBUG
               glassSection(title: "Debug Display") {
                 Toggle(isOn: $displayMotion) {
                   VStack(alignment: .leading) {
@@ -107,7 +109,6 @@ struct SettingsView: View {
                 }
                 .toggleStyle(SwitchToggleStyle(tint: GlassTheme.ambientBottom))
 
-                #if DEBUG
                 if displayMotion {
                   thresholdStepperRow(
                     title: "Debug GPS refresh interval",
@@ -126,8 +127,8 @@ struct SettingsView: View {
                   .font(.caption2.monospacedDigit())
                   .foregroundStyle(GlassTheme.secondaryText)
                 }
-                #endif
               }
+              #endif
 
               glassSection(title: "Auto Pause") {
                 thresholdStepperRow(

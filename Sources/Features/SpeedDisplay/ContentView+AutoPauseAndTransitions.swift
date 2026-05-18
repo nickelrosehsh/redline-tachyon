@@ -5,8 +5,8 @@
 //  Created by Craig Little on 12/05/2026
 //  © 2026 Craig Little. All rights reserved.
 //
-//  Version: 1.0.76
-//  Last Modified: 14/05/2026
+//  Version: 1.1.94
+//  Last Modified: 15/05/2026
 //  Maintainer: Craig Little
 //
 //  Description:
@@ -20,7 +20,12 @@
 //  Craig Little 13/05/2026 Make auto-pause speed-driven for deterministic behavior during sustained stationary periods.
 //  Craig Little 13/05/2026 Use configurable moving-speed threshold, align header version with project build, and reorder/flatten helper
 //  types for SwiftLint file type order compliance, split-file build access fixes, and restore AutoPauseCoordinator for tests.
-//  Craig Little 14/05/2026 Include live trip duration and average speed when resuming auto-paused Live Activity.
+//  Craig Little 15/05/2026 Require sustained speed-threshold movement confirmation (without motion-flag dependency) before clearing
+//  stationary auto-pause timing, and fallback stationary timing to the active session start so transient view-state resets cannot block
+//  auto-pause.
+//  Craig Little 15/05/2026 Tighten auto-pause naming to speed-based terminology for clarity and maintainability.
+//  Craig Little 15/05/2026 Use centralized display speed when auto-resuming Live Activity so zero-speed state remains consistent.
+//  Craig Little 15/05/2026 Replace repeated time literals with shared constants helpers for readability.
 //==============================================================
 //
 // SPDX-FileCopyrightText: 2026 Craig Little
@@ -71,11 +76,30 @@ enum StatusLineFormatter {
 }
 
 enum AutoPauseCoordinator {
+  private static let speedMovingConfirmationSeconds: TimeInterval = 8
+
+  static func evaluateSpeedMovingTransition(
+    now: Date,
+    rawSpeedIndicatesMoving: Bool,
+    movingSince: Date?) -> (updatedMovingSince: Date?, isConfirmedMoving: Bool)
+  {
+    guard rawSpeedIndicatesMoving else {
+      return (nil, false)
+    }
+
+    guard let movingSince else {
+      return (now, false)
+    }
+
+    let hasConfirmedMovement = now.timeIntervalSince(movingSince) >= speedMovingConfirmationSeconds
+    return (movingSince, hasConfirmedMovement)
+  }
+
   static func evaluateStationaryTransition(
     now: Date,
     autoPauseMinutes: Int,
     isMoving: Bool,
-    hasRunningTrips: Bool,
+    runningTrips: [Trip],
     stationarySince: Date?) -> (updatedStationarySince: Date?, shouldAutoPause: Bool)
   {
     if autoPauseMinutes == 0 {
@@ -86,17 +110,20 @@ enum AutoPauseCoordinator {
       return (nil, false)
     }
 
-    guard hasRunningTrips else {
+    guard !runningTrips.isEmpty else {
       return (nil, false)
     }
 
-    guard let stationarySince else {
-      return (now, false)
-    }
+    let fallbackStationarySince = runningTrips
+      .compactMap { trip in
+        trip.sessions.last(where: { $0.endDate == nil })?.startDate
+      }
+      .min()
+    let effectiveStationarySince = stationarySince ?? fallbackStationarySince ?? now
 
-    let stationaryThreshold = TimeInterval(autoPauseMinutes * 60)
-    let shouldPause = now.timeIntervalSince(stationarySince) >= stationaryThreshold
-    return (stationarySince, shouldPause)
+    let stationaryThreshold = TimeInterval(Double(autoPauseMinutes) * TimeConversion.secondsPerMinute)
+    let shouldPause = now.timeIntervalSince(effectiveStationarySince) >= stationaryThreshold
+    return (effectiveStationarySince, shouldPause)
   }
 
   static func autoPauseRunningTrips(
@@ -172,13 +199,20 @@ extension ContentView {
   }
 
   func evaluateAutoPauseResume(at now: Date) {
-    let isMoving = locationManager.speedKmh >= autoPauseMovingSpeedThresholdKmh
+    let runningTrips = tripStore.trips.filter(\.isRunning)
+    let rawSpeedIndicatesMoving = locationManager.speedKmh >= autoPauseMovingSpeedThresholdKmh
+    let movingTransition = AutoPauseCoordinator.evaluateSpeedMovingTransition(
+      now: now,
+      rawSpeedIndicatesMoving: rawSpeedIndicatesMoving,
+      movingSince: movingSince)
+    movingSince = movingTransition.updatedMovingSince
+    let isMoving = movingTransition.isConfirmedMoving
 
     let transition = AutoPauseCoordinator.evaluateStationaryTransition(
       now: now,
       autoPauseMinutes: autoPauseMinutes,
       isMoving: isMoving,
-      hasRunningTrips: tripStore.trips.contains(where: \.isRunning),
+      runningTrips: runningTrips,
       stationarySince: stationarySince)
     stationarySince = transition.updatedStationarySince
 
@@ -218,7 +252,7 @@ extension ContentView {
       LiveActivityManager.shared.startActivity(
         snapshot: LiveActivitySnapshot(
           tripName: resumedTrip.name,
-          speedKmh: locationManager.speedKmh,
+          speedKmh: locationManager.displaySpeedKmh,
           distanceMeters: resumedTrip.distanceMeters,
           altitudeMeters: locationManager.altitudeMeters,
           durationSeconds: metrics.durationSeconds,

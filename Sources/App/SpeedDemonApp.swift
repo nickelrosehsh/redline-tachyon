@@ -5,8 +5,8 @@
 //  Created by Craig Little on 11/05/2026
 //  © 2026 Craig Little. All rights reserved.
 //
-//  Version: 1.0.33
-//  Last Modified: 12/05/2026
+//  Version: 1.1.89
+//  Last Modified: 15/05/2026
 //  Maintainer: Craig Little
 //
 //  Description:
@@ -17,6 +17,7 @@
 //  ----------------------------------------------------------------------------------
 //  Craig Little 11/05/2026 Added CarPlay scene configuration via AppDelegate.
 //  Craig Little 12/05/2026 Skip normal app startup side effects while unit tests run inside the host app.
+//  Craig Little 15/05/2026 Add app-level orientation lock override support so HUD can force landscape while presented.
 //==============================================================
 //
 // SPDX-FileCopyrightText: 2026 Craig Little
@@ -30,6 +31,15 @@ import UserNotifications
 
 /// Selects scene delegates for app and CarPlay session roles.
 final class SpeedDemonAppDelegate: NSObject, UIApplicationDelegate {
+  static var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
+
+  func application(
+    _ application: UIApplication,
+    supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask
+  {
+    Self.orientationLock
+  }
+
   /// Returns scene configuration for connected app or CarPlay sessions.
   func application(
     _ application: UIApplication,

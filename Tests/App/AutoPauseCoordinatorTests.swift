@@ -5,8 +5,8 @@
 //  Created by Craig Little on 12/05/2026
 //  © 2026 Craig Little. All rights reserved.
 //
-//  Version: 1.0.26
-//  Last Modified: 12/05/2026
+//  Version: 1.1.89
+//  Last Modified: 15/05/2026
 //  Maintainer: Craig Little
 //
 //  Description:
@@ -16,6 +16,8 @@
 //  Author  Date        Change
 //  ----------------------------------------------------------------------------------
 //  Craig Little 12/05/2026 Add unit coverage for auto-pause threshold, auto-pause session closure, and auto-resume session start.
+//  Craig Little 15/05/2026 Update stationary-transition coverage to use running-trip input and align with speed-based auto-pause path.
+//  Craig Little 15/05/2026 Add stationary-start coverage to ensure auto-pause uses active-session start time when stationarySince is nil.
 //==============================================================
 //
 // SPDX-FileCopyrightText: 2026 Craig Little
@@ -33,7 +35,7 @@ final class AutoPauseCoordinatorTests: XCTestCase {
       now: now,
       autoPauseMinutes: 2,
       isMoving: false,
-      hasRunningTrips: true,
+      runningTrips: [Trip(name: "Running", isRunning: true)],
       stationarySince: nil)
     XCTAssertEqual(first.updatedStationarySince, now)
     XCTAssertFalse(first.shouldAutoPause)
@@ -42,7 +44,7 @@ final class AutoPauseCoordinatorTests: XCTestCase {
       now: now.addingTimeInterval(119),
       autoPauseMinutes: 2,
       isMoving: false,
-      hasRunningTrips: true,
+      runningTrips: [Trip(name: "Running", isRunning: true)],
       stationarySince: first.updatedStationarySince)
     XCTAssertFalse(beforeThreshold.shouldAutoPause)
 
@@ -50,9 +52,28 @@ final class AutoPauseCoordinatorTests: XCTestCase {
       now: now.addingTimeInterval(120),
       autoPauseMinutes: 2,
       isMoving: false,
-      hasRunningTrips: true,
+      runningTrips: [Trip(name: "Running", isRunning: true)],
       stationarySince: first.updatedStationarySince)
     XCTAssertTrue(atThreshold.shouldAutoPause)
+  }
+
+  func testEvaluateStationaryTransitionUsesActiveSessionStartWhenStationarySinceMissing() {
+    let now = Date()
+    let sessionStart = now.addingTimeInterval(-120)
+    let runningTrip = Trip(
+      name: "Desk test",
+      isRunning: true,
+      sessions: [TripSession(startDate: sessionStart, endDate: nil)])
+
+    let result = AutoPauseCoordinator.evaluateStationaryTransition(
+      now: now,
+      autoPauseMinutes: 1,
+      isMoving: false,
+      runningTrips: [runningTrip],
+      stationarySince: nil)
+
+    XCTAssertEqual(result.updatedStationarySince, sessionStart)
+    XCTAssertTrue(result.shouldAutoPause)
   }
 
   func testAutoPauseRunningTripsStopsRunningTripAndClosesOpenSession() {
